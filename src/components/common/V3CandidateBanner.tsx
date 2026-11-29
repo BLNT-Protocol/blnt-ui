@@ -6,6 +6,7 @@ import { Banner } from './Banner';
 
 const PROPOSAL_URL = 'https://github.com/blend-capital/blend-contracts-v2/discussions/63';
 const GITHUB_URL = 'https://github.com/BLNT-Protocol/blnt-contracts-v3';
+const BLNT_CC_URL = 'https://blnt.cc';
 
 export const V3CandidateBanner = () => {
   const theme = useTheme();
@@ -65,8 +66,23 @@ export const V3CandidateBanner = () => {
         <Typography variant="body2">
           {isMainnet ? (
             <>
-              BLNT V3 is live on Stellar mainnet but has not yet been independently audited.
-              Eligible pre-incident BLND:USDC Comet V1 LP holders can claim their BLNT backfill.{' '}
+              BLNT V3 is live on Stellar mainnet since 2026-10-25. Explore historical pool data and
+              the latest BLNT interface at{' '}
+              <Box
+                component="a"
+                href={BLNT_CC_URL}
+                target="_blank"
+                rel="noreferrer"
+                sx={{
+                  color: theme.palette.info.main,
+                  fontWeight: 700,
+                  textUnderlineOffset: '2px',
+                  '&:hover': { color: theme.palette.info.light },
+                }}
+              >
+                blnt.cc
+              </Box>
+              . Pre-incident BLND:USDC Comet V1 LP holders can claim their BLNT backfill.{' '}
               <Box component="span" sx={{ fontWeight: 700 }}>
                 UNAUDITED—USE AT YOUR OWN RISK.
               </Box>
