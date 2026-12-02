@@ -26,6 +26,8 @@ import { PoolMeta } from '../hooks/types';
 import {
   BLNT_BACKFILL_ID,
   BLNT_LOCKUP_BACKFILL_ID,
+  BLNT_SUPPLEMENTAL_BACKFILL_ID,
+  buildApproveBackfillFundingOperation,
   buildClaimAndFundOperation,
   buildClaimBackfillOperation,
   buildClaimGrantOperation,
@@ -184,6 +186,17 @@ export interface IWalletContext {
   ): Promise<rpc.Api.SimulateTransactionResponse | undefined>;
   lockupBackfillClaim(
     user: string,
+    sim: boolean
+  ): Promise<rpc.Api.SimulateTransactionResponse | undefined>;
+  supplementalBackfillClaim(
+    user: string,
+    sim: boolean
+  ): Promise<rpc.Api.SimulateTransactionResponse | undefined>;
+  backfillFundingApprove(
+    blntTokenId: string,
+    backfillId: string,
+    amount: bigint,
+    expirationLedger: number,
     sim: boolean
   ): Promise<rpc.Api.SimulateTransactionResponse | undefined>;
   contributorClaimAndFund(sim: boolean): Promise<rpc.Api.SimulateTransactionResponse | undefined>;
@@ -955,12 +968,51 @@ export const WalletProvider: React.FC<React.PropsWithChildren> = ({ children }) 
     }
   }
 
-  /** Claim the owner's vested contributor grant and atomically fund lockup remediation. */
+  /** Claim the connected wallet's currently vested supplemental contributor grant. */
+  async function supplementalBackfillClaim(
+    user: string,
+    sim: boolean
+  ): Promise<rpc.Api.SimulateTransactionResponse | undefined> {
+    if (connected && BLNT_SUPPLEMENTAL_BACKFILL_ID !== '') {
+      const operation = buildClaimLockupBackfillOperation(BLNT_SUPPLEMENTAL_BACKFILL_ID, user);
+      if (sim) {
+        return await simulateOperation(operation);
+      }
+      await invokeSorobanOperation(operation);
+      cleanWalletCache();
+    }
+  }
+
+  /** Approve a backfill contract to pull future vested funding from the owner. */
+  async function backfillFundingApprove(
+    blntTokenId: string,
+    backfillId: string,
+    amount: bigint,
+    expirationLedger: number,
+    sim: boolean
+  ): Promise<rpc.Api.SimulateTransactionResponse | undefined> {
+    if (connected && BLNT_SUPPLEMENTAL_BACKFILL_ID !== '') {
+      const operation = buildApproveBackfillFundingOperation(
+        blntTokenId,
+        walletAddress,
+        backfillId,
+        amount,
+        expirationLedger
+      );
+      if (sim) {
+        return await simulateOperation(operation);
+      }
+      await invokeSorobanOperation(operation);
+      cleanWalletCache();
+    }
+  }
+
+  /** Claim the owner's vested contributor grant and atomically fund the supplemental backfill. */
   async function contributorClaimAndFund(
     sim: boolean
   ): Promise<rpc.Api.SimulateTransactionResponse | undefined> {
-    if (connected && BLNT_LOCKUP_BACKFILL_ID !== '') {
-      const operation = buildClaimAndFundOperation(BLNT_LOCKUP_BACKFILL_ID);
+    if (connected && BLNT_SUPPLEMENTAL_BACKFILL_ID !== '') {
+      const operation = buildClaimAndFundOperation(BLNT_SUPPLEMENTAL_BACKFILL_ID);
       if (sim) {
         return await simulateOperation(operation);
       }
@@ -1169,6 +1221,8 @@ export const WalletProvider: React.FC<React.PropsWithChildren> = ({ children }) 
         backfillClaim,
         contributorGrantClaim,
         lockupBackfillClaim,
+        supplementalBackfillClaim,
+        backfillFundingApprove,
         contributorClaimAndFund,
         backstopManagerDepositAndClaim,
         backstopManagerInvoke,

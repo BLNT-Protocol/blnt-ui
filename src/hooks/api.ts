@@ -65,6 +65,7 @@ import {
   BackfillSwapState,
   BLNT_BACKFILL_ID,
   BLNT_LOCKUP_BACKFILL_ID,
+  BLNT_SUPPLEMENTAL_BACKFILL_ID,
   ContributorGrantState,
   LockupBackfillClaimState,
   loadBackfillEmissionsState,
@@ -72,6 +73,8 @@ import {
   loadContributorGrantState,
   loadLockupBackfillClaimState,
   loadLockupBackfillOwner,
+  loadSupplementalBackfillFundingState,
+  SupplementalBackfillFundingState,
 } from '../utils/blnt_backfill';
 import {
   BLNT_BACKSTOP_MANAGER_HELPER_ID,
@@ -118,6 +121,8 @@ export function useQueryClientCacheCleaner(): {
         query.queryKey[0] === 'backfillEmissions' ||
         query.queryKey[0] === 'contributorGrant' ||
         query.queryKey[0] === 'lockupBackfillClaim' ||
+        query.queryKey[0] === 'supplementalBackfillClaim' ||
+        query.queryKey[0] === 'supplementalBackfillFunding' ||
         query.queryKey[0] === 'backstopManagerHelperState' ||
         query.queryKey[0] === 'backstopManager' ||
         query.queryKey[0] === 'backfillSwap' ||
@@ -244,8 +249,40 @@ export function useLockupBackfillClaim(
     refetchInterval: DEFAULT_STALE_TIME,
     queryKey: ['lockupBackfillClaim', BLNT_LOCKUP_BACKFILL_ID, walletAddress],
     enabled: enabled && connected && walletAddress !== '' && BLNT_LOCKUP_BACKFILL_ID !== '',
+    queryFn: () => loadLockupBackfillClaimState(network, BLNT_LOCKUP_BACKFILL_ID, walletAddress),
+  });
+}
+
+/** Fetch the connected wallet's supplemental contributor-grant claim state. */
+export function useSupplementalBackfillClaim(
+  enabled: boolean = true
+): UseQueryResult<LockupBackfillClaimState | null, Error> {
+  const { network } = useSettings();
+  const { connected, walletAddress } = useWallet();
+
+  return useQuery({
+    staleTime: DEFAULT_STALE_TIME,
+    refetchInterval: DEFAULT_STALE_TIME,
+    queryKey: ['supplementalBackfillClaim', BLNT_SUPPLEMENTAL_BACKFILL_ID, walletAddress],
+    enabled: enabled && connected && walletAddress !== '' && BLNT_SUPPLEMENTAL_BACKFILL_ID !== '',
     queryFn: () =>
-      loadLockupBackfillClaimState(network, BLNT_LOCKUP_BACKFILL_ID, walletAddress),
+      loadLockupBackfillClaimState(network, BLNT_SUPPLEMENTAL_BACKFILL_ID, walletAddress),
+  });
+}
+
+/** Fetch the supplemental route's owner, funding state, and live V1/V2 BLNT allowances. */
+export function useSupplementalBackfillFunding(
+  enabled: boolean = true
+): UseQueryResult<SupplementalBackfillFundingState, Error> {
+  const { network } = useSettings();
+  const { connected } = useWallet();
+
+  return useQuery({
+    staleTime: DEFAULT_STALE_TIME,
+    refetchInterval: DEFAULT_STALE_TIME,
+    queryKey: ['supplementalBackfillFunding', BLNT_SUPPLEMENTAL_BACKFILL_ID],
+    enabled: enabled && connected && BLNT_SUPPLEMENTAL_BACKFILL_ID !== '',
+    queryFn: () => loadSupplementalBackfillFundingState(network, BLNT_SUPPLEMENTAL_BACKFILL_ID),
   });
 }
 

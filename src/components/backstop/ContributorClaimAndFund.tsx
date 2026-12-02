@@ -6,10 +6,14 @@ import { useWallet } from '../../contexts/wallet';
 import {
   useContributorGrant,
   useHorizonAccount,
-  useLockupBackfillOwner,
   useSimulateOperation,
+  useSupplementalBackfillFunding,
 } from '../../hooks/api';
-import { BLNT_LOCKUP_BACKFILL_ID, buildClaimAndFundOperation } from '../../utils/blnt_backfill';
+import {
+  BLNT_SUPPLEMENTAL_BACKFILL_ID,
+  buildApproveBackfillFundingOperation,
+  buildClaimAndFundOperation,
+} from '../../utils/blnt_backfill';
 import { toBalance } from '../../utils/formatter';
 import { requiresTrustline } from '../../utils/horizon';
 import { BLNT_ASSET } from '../../utils/token_display';
@@ -22,52 +26,120 @@ import { StackedText } from '../common/StackedText';
 import { TooltipText } from '../common/TooltipText';
 
 const BLNT_DECIMALS = 7;
+const ALLOWANCE_LEDGER_DURATION = 2_000_000;
 
 /** Render the atomic contributor-claim funding route only for the immutable owner. */
 export const ContributorClaimAndFund: React.FC = () => {
   const theme = useTheme();
   const { viewType } = useSettings();
-  const { connected, walletAddress, contributorClaimAndFund, createTrustlines, restore } =
-    useWallet();
+  const {
+    connected,
+    walletAddress,
+    contributorClaimAndFund,
+    backfillFundingApprove,
+    createTrustlines,
+    restore,
+  } = useWallet();
   const { data: account, refetch: refetchAccount } = useHorizonAccount();
-  const { data: owner } = useLockupBackfillOwner();
+  const { data: funding, refetch: refetchFunding } = useSupplementalBackfillFunding();
   const { data: grant, refetch: refetchGrant } = useContributorGrant();
 
-  const isOwner = owner !== undefined && owner === walletAddress;
+  const isOwner = funding !== undefined && funding.owner === walletAddress;
   const claimable = grant?.claimable;
   const hasClaimable = claimable !== undefined && claimable > BigInt(0);
+  const sourceClaimable = claimable ?? BigInt(0);
+  const v1ManagerAmount = sourceClaimable / BigInt(3);
+  const v1PostManager = sourceClaimable - v1ManagerAmount;
+  const v1LockupAmount = funding?.v1ClaimsClosed
+    ? BigInt(0)
+    : funding === undefined || funding.v1FundingGap > v1PostManager
+    ? v1PostManager
+    : funding.v1FundingGap;
+  const v1RequiredAllowance = v1ManagerAmount + v1LockupAmount;
+  const sourceRemainder = sourceClaimable - v1RequiredAllowance;
+  const v2RequiredAllowance = funding?.claimsClosed
+    ? BigInt(0)
+    : funding === undefined || funding.fundingGap > sourceRemainder
+    ? sourceRemainder
+    : funding.fundingGap;
+  const needsV1Approval = funding !== undefined && funding.v1Allowance < v1RequiredAllowance;
+  const needsV2Approval = funding !== undefined && funding.v2Allowance < v2RequiredAllowance;
+  const needsApproval = needsV1Approval || needsV2Approval;
+  const remainingGrant = grant == null ? BigInt(0) : grant.unclaimed;
+  const remainingV2Funding =
+    funding === undefined || funding.outstanding <= funding.custody
+      ? BigInt(0)
+      : funding.outstanding - funding.custody;
+  const approvalBackfillId = needsV1Approval
+    ? funding?.v1Backfill ?? ''
+    : BLNT_SUPPLEMENTAL_BACKFILL_ID;
+  const approvalAmount = needsV1Approval ? remainingGrant : remainingV2Funding;
+  const approvalExpirationLedger =
+    funding === undefined ? 0 : funding.latestLedger + ALLOWANCE_LEDGER_DURATION;
   const requiresBlntTrustline = account !== undefined && requiresTrustline(account, BLNT_ASSET);
   const showTrustlineAction = hasClaimable && requiresBlntTrustline;
-  const claimOperation =
-    BLNT_LOCKUP_BACKFILL_ID !== '' && isOwner
-      ? buildClaimAndFundOperation(BLNT_LOCKUP_BACKFILL_ID).toXdr('base64')
-      : '';
-  const { data: claimSimulation, refetch: refetchClaimSimulation } = useSimulateOperation(
-    claimOperation,
-    claimOperation !== '' && hasClaimable && account !== undefined && !requiresBlntTrustline
+  const actionOperation =
+    BLNT_SUPPLEMENTAL_BACKFILL_ID === '' || !isOwner || funding === undefined
+      ? ''
+      : needsApproval
+      ? buildApproveBackfillFundingOperation(
+          funding.blnt,
+          funding.owner,
+          approvalBackfillId,
+          approvalAmount,
+          approvalExpirationLedger
+        ).toXdr('base64')
+      : buildClaimAndFundOperation(BLNT_SUPPLEMENTAL_BACKFILL_ID).toXdr('base64');
+  const { data: actionSimulation, refetch: refetchActionSimulation } = useSimulateOperation(
+    actionOperation,
+    actionOperation !== '' &&
+      (needsApproval || hasClaimable) &&
+      account !== undefined &&
+      !requiresBlntTrustline
   );
-  const isRestore = claimSimulation !== undefined && rpc.Api.isSimulationRestore(claimSimulation);
+  const isRestore = actionSimulation !== undefined && rpc.Api.isSimulationRestore(actionSimulation);
 
   if (!connected || !isOwner || grant === undefined || grant === null) return null;
 
   const formatAmount = (amount: bigint | undefined) =>
     amount === undefined ? '-- BLNT' : `${toBalance(amount, BLNT_DECIMALS)} BLNT`;
-  const claimButtonText = showTrustlineAction ? 'Add BLNT Trustline' : formatAmount(claimable);
+  const actionButtonTitle = needsV1Approval
+    ? 'Approve V1 Funding'
+    : needsV2Approval
+    ? 'Approve V2 Funding'
+    : 'Claim Grant and Fund';
+  const actionButtonText = showTrustlineAction
+    ? 'Add BLNT Trustline'
+    : needsApproval
+    ? formatAmount(approvalAmount)
+    : formatAmount(claimable);
 
   async function handleClaim() {
     if (isRestore) {
-      await restore(claimSimulation);
+      await restore(actionSimulation);
       await refetchGrant();
-      await refetchClaimSimulation();
+      await refetchFunding();
+      await refetchActionSimulation();
     } else if (!hasClaimable) {
       return;
     } else if (requiresBlntTrustline) {
       await createTrustlines([BLNT_ASSET]);
       await refetchAccount();
-      await refetchClaimSimulation();
+      await refetchActionSimulation();
+    } else if (needsApproval && funding !== undefined) {
+      await backfillFundingApprove(
+        funding.blnt,
+        approvalBackfillId,
+        approvalAmount,
+        approvalExpirationLedger,
+        false
+      );
+      await refetchFunding();
+      await refetchActionSimulation();
     } else {
       await contributorClaimAndFund(false);
       await refetchGrant();
+      await refetchFunding();
     }
   }
 
@@ -105,7 +177,7 @@ export const ContributorClaimAndFund: React.FC = () => {
             }}
           >
             <TooltipText
-              tooltip="Your total contributor grant allocation claimed through the lockup-funding route."
+              tooltip="Your total contributor grant allocation claimed through the supplemental backfill funding route."
               width="auto"
               sx={{ justifyContent: 'flex-start', whiteSpace: 'nowrap' }}
             >
@@ -162,9 +234,9 @@ export const ContributorClaimAndFund: React.FC = () => {
                     <FlameIcon />
                   )}
                   <StackedText
-                    title="Claim Grant and Fund"
+                    title={actionButtonTitle}
                     titleColor="inherit"
-                    text={claimButtonText}
+                    text={actionButtonText}
                     textColor="inherit"
                     type="large"
                   />

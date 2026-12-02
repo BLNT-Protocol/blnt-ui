@@ -15,6 +15,8 @@ import allocations from '../data/blnt_backfill_allocations.json';
 const VIEW_SOURCE = 'GANXGJV2RNOFMOSQ2DTI3RKDBAVERXUVFC27KW3RLVQCLB3RYNO3AAI4';
 export const BLNT_BACKFILL_ID = process.env.NEXT_PUBLIC_BLNT_BACKFILL || '';
 export const BLNT_LOCKUP_BACKFILL_ID = process.env.NEXT_PUBLIC_BLNT_LOCKUP_BACKFILL || '';
+export const BLNT_SUPPLEMENTAL_BACKFILL_ID =
+  process.env.NEXT_PUBLIC_BLNT_SUPPLEMENTAL_BACKFILL || '';
 
 export interface BackfillEmissionsState {
   totalAllocation: bigint;
@@ -28,6 +30,8 @@ export interface ContributorGrantState {
   totalAllocation: bigint;
   vestedAllocation: bigint;
   claimable: bigint;
+  claimed: bigint;
+  unclaimed: bigint;
   vestingStart: bigint;
   vestingEnd: bigint;
 }
@@ -38,6 +42,21 @@ export interface LockupBackfillClaimState {
   claimable: bigint;
   claimed: bigint;
   unclaimed: bigint;
+}
+
+export interface SupplementalBackfillFundingState {
+  blnt: string;
+  owner: string;
+  v1Backfill: string;
+  v1Allowance: bigint;
+  v1ClaimsClosed: boolean;
+  v1FundingGap: bigint;
+  v2Allowance: bigint;
+  claimsClosed: boolean;
+  custody: bigint;
+  fundingGap: bigint;
+  outstanding: bigint;
+  latestLedger: number;
 }
 
 export interface BackfillSwapState {
@@ -72,6 +91,22 @@ export function buildClaimLockupBackfillOperation(
   return new Contract(lockupBackfillId).call(
     'claim',
     Address.fromString(beneficiary).toScVal()
+  );
+}
+
+export function buildApproveBackfillFundingOperation(
+  blntTokenId: string,
+  owner: string,
+  backfillId: string,
+  amount: bigint,
+  expirationLedger: number
+): xdr.Operation {
+  return new Contract(blntTokenId).call(
+    'approve',
+    Address.fromString(owner).toScVal(),
+    Address.fromString(backfillId).toScVal(),
+    nativeToScVal(amount, { type: 'i128' }),
+    nativeToScVal(expirationLedger, { type: 'u32' })
   );
 }
 
@@ -133,6 +168,25 @@ async function simulateAddressView(
   return scValToNative(response.result.retval).toString();
 }
 
+async function simulateBoolView(
+  stellarRpc: rpc.Server,
+  networkPassphrase: string,
+  contractId: string,
+  method: string
+): Promise<boolean> {
+  const response = await stellarRpc.simulateTransaction(
+    buildViewTransaction(networkPassphrase, contractId, method)
+  );
+  if (!rpc.Api.isSimulationSuccess(response) || response.result?.retval === undefined) {
+    throw new Error(`Unable to load BLNT backfill ${method} view`);
+  }
+  const value = scValToNative(response.result.retval);
+  if (typeof value !== 'boolean') {
+    throw new Error(`BLNT backfill ${method} view returned an invalid response`);
+  }
+  return value;
+}
+
 function calculateVestedAllocation(
   allocation: bigint,
   start: bigint,
@@ -148,19 +202,20 @@ function calculateVestedAllocation(
   return (allocation * (now - start)) / duration;
 }
 
-async function loadContributorGrantAllocation(
+async function loadContributorGrantMapValue(
   stellarRpc: rpc.Server,
   backfillId: string,
-  grantee: string
+  grantee: string,
+  key: 'GrantClaims' | 'GrantProgress'
 ): Promise<bigint> {
-  const grantClaimsKey = xdr.LedgerKey.contractData(
+  const grantKey = xdr.LedgerKey.contractData(
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(backfillId).toScAddress(),
-      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('GrantClaims')]),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(key)]),
       durability: xdr.ContractDataDurability.persistent,
     })
   );
-  const response = await stellarRpc.getLedgerEntries(grantClaimsKey);
+  const response = await stellarRpc.getLedgerEntries(grantKey);
   if (response.entries.length !== 1) return BigInt(0);
 
   const entry = xdr.expectUnionVariant(response.entries[0].val, 'contractData').contractData.val;
@@ -212,7 +267,10 @@ export async function loadContributorGrantState(
   grantee: string
 ): Promise<ContributorGrantState | null> {
   const stellarRpc = new rpc.Server(network.rpc, network.opts);
-  const totalAllocation = await loadContributorGrantAllocation(stellarRpc, backfillId, grantee);
+  const [totalAllocation, claimed] = await Promise.all([
+    loadContributorGrantMapValue(stellarRpc, backfillId, grantee, 'GrantClaims'),
+    loadContributorGrantMapValue(stellarRpc, backfillId, grantee, 'GrantProgress'),
+  ]);
   if (totalAllocation === BigInt(0)) return null;
 
   const granteeScVal = Address.fromString(grantee).toScVal();
@@ -230,6 +288,8 @@ export async function loadContributorGrantState(
     totalAllocation,
     vestedAllocation: calculateVestedAllocation(totalAllocation, vestingStart, vestingEnd, now),
     claimable,
+    claimed,
+    unclaimed: totalAllocation - claimed,
     vestingStart,
     vestingEnd,
   };
@@ -296,6 +356,100 @@ export async function loadLockupBackfillClaimState(
     claimable: payable,
     claimed,
     unclaimed,
+  };
+}
+
+export async function loadSupplementalBackfillFundingState(
+  network: Network,
+  supplementalBackfillId: string
+): Promise<SupplementalBackfillFundingState> {
+  const stellarRpc = new rpc.Server(network.rpc, network.opts);
+  const configResponse = await stellarRpc.simulateTransaction(
+    buildViewTransaction(network.passphrase, supplementalBackfillId, 'get_config')
+  );
+  if (!rpc.Api.isSimulationSuccess(configResponse) || configResponse.result?.retval === undefined) {
+    throw new Error('Unable to load supplemental BLNT backfill configuration');
+  }
+
+  const config = scValToNative(configResponse.result.retval) as Record<string, unknown>;
+  const blnt = config?.blnt;
+  const owner = config?.owner;
+  const v1Backfill = config?.v1_backfill;
+  if (typeof blnt !== 'string' || typeof owner !== 'string' || typeof v1Backfill !== 'string') {
+    throw new Error('Supplemental BLNT backfill configuration is invalid');
+  }
+
+  const ownerScVal = Address.fromString(owner).toScVal();
+  const v1SpenderScVal = Address.fromString(v1Backfill).toScVal();
+  const v2SpenderScVal = Address.fromString(supplementalBackfillId).toScVal();
+  const [
+    v1Allowance,
+    v2Allowance,
+    v1ClaimsClosed,
+    claimsClosed,
+    v1TotalsResponse,
+    totalsResponse,
+    latestLedger,
+  ] = await Promise.all([
+    simulateBigIntView(stellarRpc, network.passphrase, blnt, 'allowance', [
+      ownerScVal,
+      v1SpenderScVal,
+    ]),
+    simulateBigIntView(stellarRpc, network.passphrase, blnt, 'allowance', [
+      ownerScVal,
+      v2SpenderScVal,
+    ]),
+    simulateBoolView(stellarRpc, network.passphrase, v1Backfill, 'claims_closed'),
+    simulateBoolView(stellarRpc, network.passphrase, supplementalBackfillId, 'claims_closed'),
+    stellarRpc.simulateTransaction(
+      buildViewTransaction(network.passphrase, v1Backfill, 'get_totals')
+    ),
+    stellarRpc.simulateTransaction(
+      buildViewTransaction(network.passphrase, supplementalBackfillId, 'get_totals')
+    ),
+    stellarRpc.getLatestLedger(),
+  ]);
+  if (
+    !rpc.Api.isSimulationSuccess(v1TotalsResponse) ||
+    v1TotalsResponse.result?.retval === undefined
+  ) {
+    throw new Error('Unable to load V1 BLNT backfill totals');
+  }
+  if (!rpc.Api.isSimulationSuccess(totalsResponse) || totalsResponse.result?.retval === undefined) {
+    throw new Error('Unable to load supplemental BLNT backfill totals');
+  }
+
+  const v1Totals = scValToNative(v1TotalsResponse.result.retval) as Record<string, unknown>;
+  const v1FundingGap = v1Totals?.funding_gap;
+  if (typeof v1FundingGap !== 'bigint') {
+    throw new Error('V1 BLNT backfill totals are invalid');
+  }
+
+  const totals = scValToNative(totalsResponse.result.retval) as Record<string, unknown>;
+  const custody = totals?.custody;
+  const fundingGap = totals?.funding_gap;
+  const outstanding = totals?.outstanding;
+  if (
+    typeof custody !== 'bigint' ||
+    typeof fundingGap !== 'bigint' ||
+    typeof outstanding !== 'bigint'
+  ) {
+    throw new Error('Supplemental BLNT backfill totals are invalid');
+  }
+
+  return {
+    blnt,
+    owner,
+    v1Backfill,
+    v1Allowance,
+    v1ClaimsClosed,
+    v1FundingGap,
+    v2Allowance,
+    claimsClosed,
+    custody,
+    fundingGap,
+    outstanding,
+    latestLedger: latestLedger.sequence,
   };
 }
 
