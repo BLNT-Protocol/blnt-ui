@@ -18,7 +18,15 @@ import {
   TierBackstopActionArgsV3,
 } from '@blend-capital/blend-sdk';
 import { SwkAppDarkTheme } from '@creit.tech/stellar-wallets-kit';
-import { Asset, Operation, rpc, Transaction, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import {
+  Asset,
+  Networks,
+  Operation,
+  rpc,
+  Transaction,
+  TransactionBuilder,
+  xdr,
+} from '@stellar/stellar-sdk';
 import React, { useContext, useEffect, useState } from 'react';
 import { useLocalStorageState } from '../hooks';
 import { useQueryClientCacheCleaner } from '../hooks/api';
@@ -39,6 +47,7 @@ import {
   buildBackstopManagerDepositAndClaimOperation,
 } from '../utils/blnt_backstop_manager_helper';
 import { CometClient, CometLiquidityArgs, CometSingleSidedDepositArgs } from '../utils/comet';
+import { buildLegacyLpReturnOperation, YSC_RECOVERY_ADDRESS } from '../utils/legacy_lp_return';
 import { BACKSTOP_IDS, isV2Contracts, Version } from '../utils/version';
 import { useSettings } from './settings';
 
@@ -156,6 +165,9 @@ export interface IWalletContext {
     args: BackstopActionArgs,
     sim: boolean
   ): Promise<rpc.Api.SimulateTransactionResponse | undefined>;
+  transferLegacyLpToYsc(
+    amount: bigint
+  ): Promise<rpc.Api.SimulateTransactionRestoreResponse | undefined>;
   backstopWithdraw(
     poolMeta: PoolMeta,
     args: BackstopActionArgs,
@@ -1061,6 +1073,24 @@ export const WalletProvider: React.FC<React.PropsWithChildren> = ({ children }) 
     }
   }
 
+  async function transferLegacyLpToYsc(
+    amount: bigint
+  ): Promise<rpc.Api.SimulateTransactionRestoreResponse | undefined> {
+    if (
+      connected &&
+      network.passphrase === Networks.PUBLIC &&
+      walletAddress !== YSC_RECOVERY_ADDRESS &&
+      amount > BigInt(0)
+    ) {
+      const operation = buildLegacyLpReturnOperation(walletAddress, amount);
+      const response = await invokeSorobanOperation(operation, true);
+      if (response !== undefined && rpc.Api.isSimulationRestore(response)) {
+        return response;
+      }
+      cleanWalletCache();
+    }
+  }
+
   /** Burn one legacy BLND for each pre-funded BLNT sent to the connected wallet. */
   async function backfillSwapBlndForBlnt(
     user: string,
@@ -1214,6 +1244,7 @@ export const WalletProvider: React.FC<React.PropsWithChildren> = ({ children }) 
         poolSubmit,
         poolClaim,
         backstopDeposit,
+        transferLegacyLpToYsc,
         backstopWithdraw,
         backstopQueueWithdrawal,
         backstopDequeueWithdrawal,
