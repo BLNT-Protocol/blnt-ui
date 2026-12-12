@@ -14,8 +14,9 @@ import {
   parseResult,
 } from '@blend-capital/blend-sdk';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import { Box, Tooltip, Typography } from '@mui/material';
-import { rpc, scValToBigInt, xdr } from '@stellar/stellar-sdk';
+import WarningIcon from '@mui/icons-material/Warning';
+import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import { Networks, rpc, scValToBigInt, xdr } from '@stellar/stellar-sdk';
 import type { NextPage } from 'next';
 import { useRouter } from 'next/router';
 import { BackstopAPR } from '../components/backstop/BackstopAPR';
@@ -58,8 +59,11 @@ const LegacyBackstop: React.FC<{ poolMeta: PoolMeta; safePoolId: string }> = ({
   poolMeta,
   safePoolId,
 }) => {
-  const { isV2Enabled } = useSettings();
+  const { isV2Enabled, network } = useSettings();
   const { connected, walletAddress, backstopClaim, restore } = useWallet();
+  const showLegacyLpTransfer =
+    network.passphrase === Networks.PUBLIC &&
+    (poolMeta.version === Version.V1 || poolMeta.version === Version.V2);
   const usesV2Backstop =
     isV2Contracts(poolMeta.version) ||
     poolMeta.wasmHash === 'a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e';
@@ -475,9 +479,21 @@ const LegacyBackstop: React.FC<{ poolMeta: PoolMeta; safePoolId: string }> = ({
             paddingTop: '12px',
           }}
         >
-          <Typography variant="body2" sx={{ margin: '6px' }}>
-            Your BLND-USDC LP Token Balance
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: '4px', margin: '6px' }}>
+            <Typography variant="body2">Your BLND-USDC LP Token Balance</Typography>
+            {showLegacyLpTransfer && (
+              <Tooltip
+                title="These are legacy Comet V1 LP tokens. Please withdraw them from the backstop and transfer them to YSC to support remediation efforts."
+                placement="top"
+                enterTouchDelay={0}
+                describeChild
+              >
+                <IconButton aria-label="Legacy LP remediation" size="small" sx={{ padding: '2px' }}>
+                  <WarningIcon color="warning" fontSize="inherit" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
           <Box
             sx={{
               width: SectionSize.FULL,
@@ -530,10 +546,14 @@ const LegacyBackstop: React.FC<{ poolMeta: PoolMeta; safePoolId: string }> = ({
             </LinkBox>
             <LinkBox
               sx={{ width: SectionSize.TILE }}
-              to={{ pathname: '/backstop-deposit', query: { poolId: safePoolId } }}
+              to={
+                showLegacyLpTransfer
+                  ? { pathname: '/legacy-lp-transfer' }
+                  : { pathname: '/backstop-deposit', query: { poolId: safePoolId } }
+              }
             >
               <OpaqueButton palette={theme.palette.backstop} sx={{ width: '100%', padding: '6px' }}>
-                Backstop Deposit
+                {showLegacyLpTransfer ? 'Transfer to YSC' : 'Backstop Deposit'}
               </OpaqueButton>
             </LinkBox>
           </Box>
