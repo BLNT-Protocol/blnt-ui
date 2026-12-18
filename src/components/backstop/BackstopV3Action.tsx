@@ -224,11 +224,12 @@ export const BackstopV3Action: React.FC<{
   const tierPool = pool?.tiers[tier];
   const { data: walletBalance } = useTokenBalance(tierPool?.data.token, undefined, horizonAccount);
   const [amount, setAmount] = useState('');
+  const [isMaxSelected, setIsMaxSelected] = useState(false);
   const [simulation, setSimulation] = useState<rpc.Api.SimulateTransactionResponse>();
   const [loadingEstimate, setLoadingEstimate] = useState(false);
 
-  const depositedTokens =
-    tierPool && user ? tierPool.sharesToTokens(user.balance(tier).shares) : BigInt(0);
+  const activeShares = user?.balance(tier).shares ?? BigInt(0);
+  const depositedTokens = tierPool?.sharesToTokens(activeShares) ?? BigInt(0);
   const available = type === 'deposit' ? walletBalance ?? BigInt(0) : depositedTokens;
   const queue = user?.balance(tier).q4w ?? [];
   const queuedShares = queue.reduce((total, item) => total + item.amount, BigInt(0));
@@ -265,16 +266,19 @@ export const BackstopV3Action: React.FC<{
   const amountInContractUnits = () => {
     const tokens = scaleInputToBigInt(amount, 7);
     if (type === 'deposit' || tierPool === undefined) return tokens;
+    if (isMaxSelected) return activeShares;
     return tierPool.tokensToShares(tokens);
   };
 
   const submit = async (sim: boolean) => {
     if (!connected || amount === '') return;
+    const contractAmount = amountInContractUnits();
+    if (contractAmount <= BigInt(0)) return;
     const args: TierBackstopActionArgsV3 = {
       tier,
       from: walletAddress,
       pool_address: poolMeta.id,
-      amount: amountInContractUnits(),
+      amount: contractAmount,
     };
     const result =
       type === 'deposit'
@@ -283,21 +287,33 @@ export const BackstopV3Action: React.FC<{
     if (sim) setSimulation(result);
   };
 
-  useDebouncedState(amount, RPC_DEBOUNCE_DELAY, txType, async () => {
+  const simulationInput = `${amount}:${type}:${isMaxSelected ? activeShares.toString() : 'manual'}:${
+    tierPool?.data.tokens.toString() ?? ''
+  }:${tierPool?.data.shares.toString() ?? ''}`;
+
+  useDebouncedState(simulationInput, RPC_DEBOUNCE_DELAY, txType, async () => {
     setSimulation(undefined);
     if (amount !== '') await submit(true);
     setLoadingEstimate(false);
   });
 
   useEffect(() => {
+    if (type === 'q4w' && isMaxSelected) {
+      setAmount(bigintToInput(depositedTokens, 7));
+    }
+  }, [depositedTokens, isMaxSelected, type]);
+
+  useEffect(() => {
     setAmount('');
+    setIsMaxSelected(false);
     setSimulation(undefined);
     setLoadingEstimate(false);
-  }, [tier, type]);
+  }, [tier, type, walletAddress]);
 
   useEffect(() => {
     if (txStatus === TxStatus.SUCCESS && txType === TxType.CONTRACT) {
       setAmount('');
+      setIsMaxSelected(false);
       setSimulation(undefined);
       void Promise.all([refetchPool(), refetchUser()]);
     }
@@ -318,7 +334,8 @@ export const BackstopV3Action: React.FC<{
           if (permissionError) return permissionError;
         }
         const requested = scaleInputToBigInt(amount, 7);
-        if (requested <= BigInt(0)) {
+        const contractAmount = amountInContractUnits();
+        if (type === 'deposit' && requested <= BigInt(0)) {
           return {
             isError: true,
             isSubmitDisabled: true,
@@ -326,7 +343,25 @@ export const BackstopV3Action: React.FC<{
             disabledType: 'warning',
           };
         }
+        if (type === 'q4w' && contractAmount <= BigInt(0)) {
+          return {
+            isError: true,
+            isSubmitDisabled: true,
+            reason: isMaxSelected
+              ? 'You do not have any backstop shares available to queue.'
+              : 'This amount is too small to represent one backstop share. Enter a larger amount or use MAX.',
+            disabledType: 'warning',
+          };
+        }
         if (requested > available) {
+          return {
+            isError: true,
+            isSubmitDisabled: true,
+            reason: 'The amount exceeds your available balance.',
+            disabledType: 'warning',
+          };
+        }
+        if (type === 'q4w' && contractAmount > activeShares) {
           return {
             isError: true,
             isSubmitDisabled: true,
@@ -348,6 +383,9 @@ export const BackstopV3Action: React.FC<{
       poolPermissions,
       isPermissionLoading,
       isPermissionError,
+      activeShares,
+      isMaxSelected,
+      tierPool,
     ]
   );
 
@@ -435,6 +473,7 @@ export const BackstopV3Action: React.FC<{
                 symbol={tierLabel}
                 value={amount}
                 onValueChange={(value) => {
+                  setIsMaxSelected(false);
                   setAmount(value);
                   setLoadingEstimate(true);
                 }}
@@ -444,6 +483,7 @@ export const BackstopV3Action: React.FC<{
                 <InputButton
                   palette={theme.palette.backstop}
                   onClick={() => {
+                    setIsMaxSelected(type === 'q4w');
                     setAmount(bigintToInput(available, 7));
                     setLoadingEstimate(true);
                   }}
