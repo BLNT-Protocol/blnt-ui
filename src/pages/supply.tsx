@@ -26,7 +26,7 @@ import { NOT_BLEND_POOL_ERROR_MESSAGE } from '../hooks/types';
 import { toBalance, toCompactAddress, toPercentage } from '../utils/formatter';
 import { estimateEmissionsApr } from '../utils/math';
 import { getTokenLinkFromReserve } from '../utils/token';
-import { MAINNET_USDC_CONTRACT_ADDRESS } from '../utils/token_display';
+import { getPoolEmissionsAsset, MAINNET_USDC_CONTRACT_ADDRESS } from '../utils/token_display';
 
 const Supply: NextPage = () => {
   const theme = useTheme();
@@ -140,7 +140,7 @@ const Supply: NextPage = () => {
                 <RateDisplay
                   assetSymbol={symbol}
                   assetRate={reserve.estSupplyApy}
-                  emissionSymbol={'BLND'}
+                  emissionSymbol={getPoolEmissionsAsset(poolMeta?.version).code}
                   emissionApr={emissionApr}
                   rateType={'earned'}
                   direction={'horizontal'}

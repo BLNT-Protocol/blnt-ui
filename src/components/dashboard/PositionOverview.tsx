@@ -24,7 +24,7 @@ import {
 } from '../../hooks/api';
 import { toBalance, toPercentage } from '../../utils/formatter';
 import { requiresTrustline } from '../../utils/horizon';
-import { BLND_ASSET, BLNT_ASSET } from '../../utils/token_display';
+import { getPoolEmissionsAsset } from '../../utils/token_display';
 import { Version } from '../../utils/version';
 import { CustomButton } from '../common/CustomButton';
 import { FlameIcon } from '../common/FlameIcon';
@@ -46,7 +46,7 @@ export const PositionOverview: React.FC<PoolComponentProps> = ({ poolId }) => {
   const { data: backstop } = useBackstop(poolMeta?.version, isV21);
   const { data: emitterBackstop } = useEmitterBackstop(backstop, isV21);
   const isV21MigrationPending = isV21 && backstop !== undefined && emitterBackstop !== backstop.id;
-  const emissionsAsset = isV3 ? BLNT_ASSET : BLND_ASSET;
+  const emissionsAsset = getPoolEmissionsAsset(poolMeta?.version);
   const { data: loadedBackstopPool } = useBackstopPool(poolMeta, isV3);
   const backstopPoolV3 =
     loadedBackstopPool instanceof BackstopPoolV3 ? loadedBackstopPool : undefined;
