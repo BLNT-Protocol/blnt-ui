@@ -10,6 +10,7 @@ import {
 } from '../../hooks/api';
 import { toBalance, toCompactAddress, toPercentage } from '../../utils/formatter';
 import { estimateEmissionsApr } from '../../utils/math';
+import { getPoolEmissionsAsset } from '../../utils/token_display';
 import { LinkBox } from '../common/LinkBox';
 import { OpaqueButton } from '../common/OpaqueButton';
 import { RateDisplay } from '../common/RateDisplay';
@@ -82,7 +83,7 @@ export const AssetBorrowInfo: React.FC<ReserveComponentProps> = ({ poolId, asset
           <RateDisplay
             assetSymbol={tokenSymbol}
             assetRate={reserve.estBorrowApy}
-            emissionSymbol={'BLND'}
+            emissionSymbol={getPoolEmissionsAsset(poolMeta?.version).code}
             emissionApr={emissionApr}
             rateType={'charged'}
             direction={'horizontal'}

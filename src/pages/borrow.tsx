@@ -16,6 +16,7 @@ import { NOT_BLEND_POOL_ERROR_MESSAGE } from '../hooks/types';
 import { toBalance, toCompactAddress, toPercentage } from '../utils/formatter';
 import { estimateEmissionsApr } from '../utils/math';
 import { getTokenLinkFromReserve } from '../utils/token';
+import { getPoolEmissionsAsset } from '../utils/token_display';
 
 const Borrow: NextPage = () => {
   const theme = useTheme();
@@ -121,7 +122,7 @@ const Borrow: NextPage = () => {
                 <RateDisplay
                   assetSymbol={tokenSymbol}
                   assetRate={reserve.estBorrowApy}
-                  emissionSymbol={'BLND'}
+                  emissionSymbol={getPoolEmissionsAsset(poolMeta?.version).code}
                   emissionApr={emissionApr}
                   rateType={'charged'}
                   direction={'horizontal'}

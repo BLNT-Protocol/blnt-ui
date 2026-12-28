@@ -13,6 +13,7 @@ import {
 } from '../../hooks/api';
 import * as formatter from '../../utils/formatter';
 import { estimateEmissionsApr } from '../../utils/math';
+import { getPoolEmissionsAsset } from '../../utils/token_display';
 import { CustomButton } from '../common/CustomButton';
 import { LinkBox } from '../common/LinkBox';
 import { PoolComponentProps } from '../common/PoolComponentProps';
@@ -116,7 +117,7 @@ export const LendMarketCard: React.FC<LendMarketCardProps> = ({
             <RateDisplay
               assetSymbol={symbol}
               assetRate={reserve.estSupplyApy}
-              emissionSymbol="BLND"
+              emissionSymbol={getPoolEmissionsAsset(poolMeta?.version).code}
               emissionApr={emissionApr}
               rateType={'earned'}
               direction="vertical"
